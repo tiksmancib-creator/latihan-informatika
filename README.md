@@ -6,9 +6,10 @@ Aplikasi Computer Based Test (CBT) berbasis web dengan tampilan **Mobile-First (
 
 ## ✨ Fitur & Ketentuan Khusus
 
-1. **Peringatan Anti-Refresh**:
-   - Peringatan jelas dan tegas pada halaman login, bar atas ujian, konfirmasi selesai, dan keyboard shortcut (F5 & Ctrl+R).
-   - Terdapat `beforeunload` dialog pengaman untuk mencegah siswa memuat ulang halaman secara tidak sengaja sehingga jawaban tetap aman.
+1. **Peringatan Anti-Refresh & Anti-Buka Tab (Auto-Refresh Otomatis)**:
+   - Peringatan jelas dan tegas pada halaman login, bar atas ujian, dan keyboard shortcut (F5 & Ctrl+R).
+   - **Auto-Refresh Anti-Curang**: Jika siswa membuka tab baru, berpindah tab/aplikasi, keluar dari fokus jendela Chrome, menekan tombol Back, atau menutup/meninggalkan halaman saat mengerjakan ujian, halaman akan **otomatis me-refresh** dan sesi diulang dari awal (disertai notifikasi peringatan pada halaman masuk).
+   - Terdapat `beforeunload` dialog pengaman untuk mencegah siswa memuat ulang halaman secara tidak sengaja saat ujian aktif (tetapi dilewati saat auto-refresh anti-curang berjalan).
 
 2. **Instruksi Pengiriman Screenshot Nilai**:
    - Di kartu hasil akhir ujian (*score card*), terdapat instruksi jelas:

@@ -46,8 +46,70 @@ const soundEffects = {
   }
 };
 
-// Peringatan Browser saat mencoba me-refresh halaman saat ujian aktif
+// Anti-cheat & auto-refresh state
+const STORAGE_KEY_ACTIVE = "cbt_xi_exam_active";
+const STORAGE_KEY_REASON = "cbt_xi_auto_refresh_reason";
+
+let isAutoRefreshing = false;
+let pendingAutoRefresh = false;
+let antiCheatArmedAt = 0;
+let blurCheckTimer = null;
+let toastTimer = null;
+
+function isExamActive() {
+  return Boolean(
+    state.startTime &&
+    !state.isFinished &&
+    !isAutoRefreshing &&
+    Date.now() >= antiCheatArmedAt
+  );
+}
+
+function showExamToast(message) {
+  const toastEl = document.getElementById("exam-toast");
+  if (!toastEl) return;
+  toastEl.textContent = message;
+  toastEl.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.classList.add("hidden");
+  }, 3500);
+}
+
+function triggerAutoRefresh(reason) {
+  if (isAutoRefreshing) return;
+  isAutoRefreshing = true;
+  pendingAutoRefresh = true;
+  clearTimeout(blurCheckTimer);
+  clearInterval(state.timerId);
+
+  try {
+    sessionStorage.setItem(
+      STORAGE_KEY_REASON,
+      reason || "Anda terdeteksi membuka tab baru, berpindah aplikasi, atau keluar dari halaman ujian."
+    );
+    sessionStorage.removeItem(STORAGE_KEY_ACTIVE);
+  } catch (err) {
+    // sessionStorage fallback safe
+  }
+
+  // Kosongkan state agar beforeunload tidak menahan reload dan layar soal langsung tertutup
+  state.answers = {};
+  state.doubtful = {};
+  state.startTime = null;
+
+  const screenExam = document.getElementById("screen-exam");
+  if (screenExam) {
+    screenExam.style.display = "none";
+    screenExam.classList.add("hidden");
+  }
+
+  window.location.reload();
+}
+
+// Peringatan Browser saat mencoba me-refresh/menutup halaman secara manual saat ujian aktif
 window.addEventListener("beforeunload", (e) => {
+  if (isAutoRefreshing) return;
   if (!state.isFinished && state.startTime) {
     e.preventDefault();
     e.returnValue = "Ujian sedang berlangsung! Jangan me-refresh halaman agar jawaban Anda tidak hilang.";
@@ -55,6 +117,64 @@ window.addEventListener("beforeunload", (e) => {
   }
 });
 
+// Auto-refresh saat siswa membuka tab baru, berpindah tab, atau minimize Chrome
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || document.visibilityState === "hidden") {
+    if (isExamActive()) {
+      triggerAutoRefresh(
+        "Anda terdeteksi membuka tab baru, berpindah tab, atau meminimalkan Chrome saat ujian berlangsung."
+      );
+    }
+  } else if (pendingAutoRefresh) {
+    window.location.reload();
+  }
+});
+
+// Auto-refresh saat siswa keluar dari fokus jendela Chrome / membuka aplikasi lain
+window.addEventListener("blur", () => {
+  if (!isExamActive()) return;
+  clearTimeout(blurCheckTimer);
+  blurCheckTimer = setTimeout(() => {
+    if (isExamActive() && !document.hasFocus()) {
+      triggerAutoRefresh(
+        "Anda terdeteksi keluar dari fokus jendela Chrome atau berpindah ke aplikasi lain saat ujian berlangsung."
+      );
+    }
+  }, 150);
+});
+
+window.addEventListener("focus", () => {
+  clearTimeout(blurCheckTimer);
+  if (pendingAutoRefresh) {
+    window.location.reload();
+  }
+});
+
+// Auto-refresh saat tab ditutup / navigasi keluar / bfcache / tombol Back
+window.addEventListener("pagehide", () => {
+  if (isExamActive()) {
+    triggerAutoRefresh("Halaman ujian ditutup atau ditinggalkan saat pengerjaan berlangsung.");
+  }
+});
+
+window.addEventListener("pageshow", (e) => {
+  try {
+    if (e.persisted && sessionStorage.getItem(STORAGE_KEY_ACTIVE) === "1") {
+      sessionStorage.setItem(
+        STORAGE_KEY_REASON,
+        "Sesi ujian otomatis di-refresh karena halaman sempat ditutup atau ditinggalkan."
+      );
+      sessionStorage.removeItem(STORAGE_KEY_ACTIVE);
+      window.location.reload();
+    }
+  } catch (err) {}
+});
+
+window.addEventListener("popstate", () => {
+  if (isExamActive()) {
+    triggerAutoRefresh("Anda menekan tombol Kembali (Back) saat ujian berlangsung.");
+  }
+});
 
 // Blokir tombol shortcut Refresh (F5 & Ctrl+R / Cmd+R) saat ujian berlangsung
 window.addEventListener("keydown", (e) => {
@@ -63,7 +183,7 @@ window.addEventListener("keydown", (e) => {
   if (isF5 || isCtrlR) {
     if (!state.isFinished && state.startTime) {
       e.preventDefault();
-      alert("⚠️ PERINGATAN: Jangan me-refresh halaman selama ujian berlangsung agar lembar jawaban Anda tidak hilang!");
+      showExamToast("⚠️ Dilarang me-refresh halaman selama ujian berlangsung agar jawaban Anda tidak hilang!");
     } else if (state.isFinished) {
       // In score screen, remind about screenshot before reload
       const confirmReload = confirm("⚠️ PERINGATAN: Pastikan Anda sudah mengambil SCREENSHOT nilai untuk dikirimkan ke Guru Mapel (Adis Wibawa Budi Santosa) sebelum memuat ulang halaman. Lanjutkan?");
@@ -110,6 +230,22 @@ function startExam(e) {
   state.startTime = new Date();
   state.timeRemaining = examConfig.durationMinutes * 60;
   state.isFinished = false;
+
+  // Aktifkan proteksi anti-buka tab & anti-close setelah transisi selesai
+  isAutoRefreshing = false;
+  pendingAutoRefresh = false;
+  antiCheatArmedAt = Date.now() + 600;
+  try {
+    sessionStorage.setItem(STORAGE_KEY_ACTIVE, "1");
+    sessionStorage.removeItem(STORAGE_KEY_REASON);
+  } catch (err) {}
+
+  try {
+    history.pushState({ cbtExamActive: true }, "", window.location.href);
+  } catch (err) {}
+
+  const autoAlert = document.getElementById("auto-refresh-alert");
+  if (autoAlert) autoAlert.classList.add("hidden");
 
   // Header Displays
   const dispName = document.getElementById("display-student-name");
@@ -358,8 +494,8 @@ function startTimer() {
 
     if (state.timeRemaining <= 0) {
       clearInterval(state.timerId);
-      alert("Waktu ujian telah selesai! Seluruh lembar jawaban Anda otomatis dikumpulkan.");
       submitExam();
+      alert("Waktu ujian telah selesai! Seluruh lembar jawaban Anda otomatis dikumpulkan.");
     }
   }, 1000);
 }
@@ -436,8 +572,14 @@ function closeFinishModal() {
 function submitExam() {
   closeFinishModal();
   clearInterval(state.timerId);
+  clearTimeout(blurCheckTimer);
   state.endTime = new Date();
   state.isFinished = true;
+
+  try {
+    sessionStorage.removeItem(STORAGE_KEY_ACTIVE);
+    sessionStorage.removeItem(STORAGE_KEY_REASON);
+  } catch (err) {}
 
   soundEffects.success();
 
@@ -590,10 +732,16 @@ function renderReviewSection() {
 // Restart Exam
 function restartExam() {
   if (confirm("Ulangi latihan ujian dari awal?")) {
+    clearTimeout(blurCheckTimer);
     state.answers = {};
     state.doubtful = {};
     state.currentIndex = 0;
     state.isFinished = false;
+    state.startTime = null;
+    try {
+      sessionStorage.removeItem(STORAGE_KEY_ACTIVE);
+      sessionStorage.removeItem(STORAGE_KEY_REASON);
+    } catch (err) {}
 
     const screenLogin = document.getElementById("screen-login");
     const screenExam = document.getElementById("screen-exam");
@@ -631,6 +779,24 @@ window.restartExam = restartExam;
 
 // Self initialization
 function initApp() {
+  try {
+    const refreshReason = sessionStorage.getItem(STORAGE_KEY_REASON);
+    const wasActive = sessionStorage.getItem(STORAGE_KEY_ACTIVE) === "1";
+
+    if (refreshReason || wasActive) {
+      const alertBox = document.getElementById("auto-refresh-alert");
+      const alertMsg = document.getElementById("auto-refresh-alert-msg");
+      if (alertBox && alertMsg) {
+        alertMsg.textContent =
+          refreshReason ||
+          "Halaman dimuat ulang saat ujian sedang berlangsung. Sesi ujian otomatis dimulai ulang dari awal.";
+        alertBox.classList.remove("hidden");
+      }
+      sessionStorage.removeItem(STORAGE_KEY_REASON);
+      sessionStorage.removeItem(STORAGE_KEY_ACTIVE);
+    }
+  } catch (err) {}
+
   const form = document.getElementById("login-form");
   if (form) {
     form.addEventListener("submit", (e) => {
